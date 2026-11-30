@@ -1,0 +1,8 @@
+# Binario portátil de FFmpeg (supera el límite de 100 MB de GitHub;
+# instalar.bat / instalar.ps1 lo descarga automáticamente o se adjunta en Releases)
+bin/ffmpeg.exe
+
+# Archivos temporales de Windows y macOS
+*.tmp
+.DS_Store
+Thumbs.db
