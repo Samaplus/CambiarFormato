@@ -6,11 +6,20 @@ Herramienta ligera de clic derecho para **Windows (10/11)** y **macOS** que perm
 
 ## ¿Qué problema resuelve?
 
+### En Windows
 Al descargar videos o audios desde ciertas plataformas web, nubes o apps (muy común con grabaciones de iPhone), los archivos suelen llegar con nombres cortados por fecha/hora como `Archivo (2026-11-26T18_02_07(14).991Z)` en lugar de `.mp4`.
-
-- **Por dentro** el video está intacto (generalmente es un contenedor QuickTime/MP4), pero como Windows/Finder toma todo lo que va después del último punto como extensión, no sabe cómo abrirlo.
+- **Por dentro** el video está intacto (generalmente es un contenedor QuickTime/MP4), pero como Windows toma todo lo que va después del último punto como extensión, no sabe cómo abrirlo.
 - Cambiar la extensión uno por uno con `F2` toma demasiado tiempo y Windows no permite cambiar extensiones en lote desde el clic derecho.
-- Esta herramienta te deja seleccionar todos los archivos, hacer **clic derecho** y cambiarles el formato en **1 segundo** (o convertirlos de verdad con **FFmpeg** cuando el formato interno sí es distinto, por ejemplo `.webm` → `.mp4` o `.opus` → `.mp3`).
+
+### En macOS
+En Mac ocurre el problema inverso (y también con archivos descargados sin extensión):
+- **Formatos de Windows/Web que macOS no abre de fábrica:** QuickTime y la vista previa de Finder no abren videos `.webm`, `.mkv`, `.avi`, `.wmv` ni audios `.ogg` o `.opus` (muy comunes en descargas web y notas de voz).
+- **Entregas compatibles fuera de Apple:** muchas veces necesitas pasar fotos `.heic` a `.jpg` o videos `.mov` a `.mp4` para que clientes en Windows o plataformas web los abran sin errores.
+- **Un solo flujo en Finder:** sin abrir Terminal ni escribir comandos, desde **Clic derecho → Acciones rápidas → Cambiar formato** puedes tanto corregir extensiones rotas en lote (como `.991Z)` → `.mp4`) como convertir formatos reales con **FFmpeg**.
+
+---
+
+Con esta herramienta seleccionas todos los archivos, haces **clic derecho** y cambias su extensión en **1 segundo** o los conviertes de verdad con **FFmpeg** cuando el formato interno es distinto (por ejemplo `.webm` → `.mp4` o `.opus` → `.mp3`).
 
 ---
 
