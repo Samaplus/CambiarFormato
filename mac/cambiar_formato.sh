@@ -57,10 +57,14 @@ case "$MIME_TYPE" in
         ;;
 esac
 
+# Limpiar comillas/barras para no romper el bloque de AppleScript
+DETECT_LABEL_SAFE="${DETECT_LABEL//\\/}"
+DETECT_LABEL_SAFE="${DETECT_LABEL_SAFE//\"/}"
+
 # 1. Elegir formato destino (con sugerencia preseleccionada, sin bloqueos)
 FORMAT_CHOICE=$(osascript <<EOF
 set formatos to {".mp4", ".mov", ".webm", ".mkv", ".gif", ".mp3", ".m4a", ".wav", ".ogg", ".opus", ".jpg", ".png", ".webp", ".heic", ".pdf", "Escribir otro formato..."}
-set elegido to choose from list formatos with title "Cambiar Formato" with prompt "Detectado: ${DETECT_LABEL}\nSugerencia: ${REC_EXT} (${REC_MODE})\n\nElige el nuevo formato:" default items {"${REC_EXT}"} OK button name "Siguiente" cancel button name "Cancelar"
+set elegido to choose from list formatos with title "Cambiar Formato" with prompt "Detectado: ${DETECT_LABEL_SAFE}\nSugerencia: ${REC_EXT} (${REC_MODE})\n\nElige el nuevo formato:" default items {"${REC_EXT}"} OK button name "Siguiente" cancel button name "Cancelar"
 if elegido is false then return "CANCELLED"
 return item 1 of elegido
 EOF
@@ -189,7 +193,7 @@ for SRC in "$@"; do
     esac
 
     CONVERTED=0
-    if [[ -n "$SIPS_FMT" && "$SRC_EXT" == (.jpg|.jpeg|.png|.heic|.heif|.tif|.tiff|.bmp|.gif|.pdf) ]]; then
+    if [[ -n "$SIPS_FMT" && "$SRC_EXT" == (.jpg|.jpeg|.png|.heic|.heif|.tif|.tiff|.bmp) ]]; then
         if sips -s format "$SIPS_FMT" "$SRC" --out "$DST" >/dev/null 2>&1; then
             CONVERTED=1
         fi

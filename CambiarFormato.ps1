@@ -15,8 +15,13 @@ if ($ArgsFile -and (Test-Path -LiteralPath $ArgsFile)) {
         $lines = [System.IO.File]::ReadAllLines($ArgsFile, [System.Text.Encoding]::UTF8)
         foreach ($line in $lines) {
             $trimmed = $line.Trim()
-            if ($trimmed -and (Test-Path -LiteralPath $trimmed -PathType Leaf)) {
+            if (-not $trimmed) { continue }
+            if (Test-Path -LiteralPath $trimmed -PathType Leaf) {
                 $inputPaths.Add($trimmed)
+            } elseif (Test-Path -LiteralPath $trimmed -PathType Container) {
+                Get-ChildItem -LiteralPath $trimmed -File | ForEach-Object {
+                    if (-not $inputPaths.Contains($_.FullName)) { $inputPaths.Add($_.FullName) }
+                }
             }
         }
     } finally {
@@ -171,11 +176,20 @@ function Convert-ImageToPdfNative([string]$srcImage, [string]$dstPdf, [string]$f
             $img = [System.Drawing.Image]::FromFile($loadPath)
             try {
                 $w = $img.Width; $h = $img.Height
-                $ms = New-Object System.IO.MemoryStream
+                # Dibujar sobre fondo blanco para que PNGs transparentes no salgan con fondo negro en JPEG/PDF
+                $flat = New-Object System.Drawing.Bitmap($w, $h, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
                 try {
-                    $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-                    $jpgBytes = $ms.ToArray()
-                } finally { $ms.Dispose() }
+                    $g = [System.Drawing.Graphics]::FromImage($flat)
+                    try {
+                        $g.Clear([System.Drawing.Color]::White)
+                        $g.DrawImage($img, 0, 0, $w, $h)
+                    } finally { $g.Dispose() }
+                    $ms = New-Object System.IO.MemoryStream
+                    try {
+                        $flat.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+                        $jpgBytes = $ms.ToArray()
+                    } finally { $ms.Dispose() }
+                } finally { $flat.Dispose() }
             } finally { $img.Dispose() }
         }
 
@@ -269,6 +283,10 @@ function Convert-PdfToImagesNative([string]$srcPdf, [string]$dir, [string]$base,
             $page.Dispose()
         }
     }
+    $pdfDoc = $null
+    $storageFile = $null
+    [System.GC]::Collect()
+    [System.GC]::WaitForPendingFinalizers()
     return $true
 }
 
@@ -372,6 +390,7 @@ function Update-Preview {
     foreach ($p in $inputPaths) {
         $name = [System.IO.Path]::GetFileName($p)
         $base = [System.IO.Path]::GetFileNameWithoutExtension($p)
+        if (-not $base) { $base = $name }
         $newName = if ($targetExt) { $base + $targetExt } else { $name }
         $item = New-Object System.Windows.Forms.ListViewItem($name)
         [void]$item.SubItems.Add($newName)
@@ -422,6 +441,7 @@ $btnApply.Add_Click({
         try {
             $dir = [System.IO.Path]::GetDirectoryName($src)
             $base = [System.IO.Path]::GetFileNameWithoutExtension($src)
+            if (-not $base) { $base = [System.IO.Path]::GetFileName($src) }
             $srcExt = [System.IO.Path]::GetExtension($src).ToLowerInvariant()
             $dst = Get-UniqueTargetPath $dir $base $targetExt $src
 
@@ -443,6 +463,8 @@ $btnApply.Add_Click({
             # 1) PDF -> Imagen (.png / .jpg) nativo Windows 10/11
             if ($srcExt -eq ".pdf" -and $targetExt -in @(".png", ".jpg", ".jpeg")) {
                 if (Convert-PdfToImagesNative $src $dir $base $targetExt) {
+                    [System.GC]::Collect()
+                    [System.GC]::WaitForPendingFinalizers()
                     if (-not $chkKeepOriginal.Checked) { Remove-Item -LiteralPath $src -Force }
                     $okCount++
                     $handled = $true
@@ -519,3 +541,5 @@ $btnApply.Add_Click({
 })
 
 [void]$form.ShowDialog()
+[System.GC]::Collect()
+[System.GC]::WaitForPendingFinalizers()
