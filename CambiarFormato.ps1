@@ -290,6 +290,68 @@ function Convert-PdfToImagesNative([string]$srcPdf, [string]$dir, [string]$base,
     return $true
 }
 
+function Convert-HeicNative([string]$srcHeic, [string]$dstPath, [string]$targetExt) {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+    $null = [Windows.Storage.FileAccessMode, Windows.Storage, ContentType = WindowsRuntime]
+    $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType = WindowsRuntime]
+    $null = [Windows.Graphics.Imaging.BitmapEncoder, Windows.Graphics.Imaging, ContentType = WindowsRuntime]
+    $null = [Windows.Graphics.Imaging.SoftwareBitmap, Windows.Graphics.Imaging, ContentType = WindowsRuntime]
+
+    $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+    })[0]
+    $asTaskAction = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction'
+    })[0]
+
+    $awaitOp = {
+        param($op, $resultType)
+        $task = $asTaskGeneric.MakeGenericMethod($resultType).Invoke($null, @($op))
+        $task.Wait()
+        return $task.Result
+    }
+
+    $inFile = & $awaitOp ([Windows.Storage.StorageFile]::GetFileFromPathAsync($srcHeic)) ([Windows.Storage.StorageFile])
+    $inStream = & $awaitOp ($inFile.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    try {
+        $decoder = & $awaitOp ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($inStream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+        $softBmp = & $awaitOp ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+        try {
+            $encoderId = switch ($targetExt) {
+                ".png"  { [Windows.Graphics.Imaging.BitmapEncoder]::PngEncoderId }
+                ".bmp"  { [Windows.Graphics.Imaging.BitmapEncoder]::BmpEncoderId }
+                ".tif"  { [Windows.Graphics.Imaging.BitmapEncoder]::TiffEncoderId }
+                ".tiff" { [Windows.Graphics.Imaging.BitmapEncoder]::TiffEncoderId }
+                ".gif"  { [Windows.Graphics.Imaging.BitmapEncoder]::GifEncoderId }
+                default { [Windows.Graphics.Imaging.BitmapEncoder]::JpegEncoderId }
+            }
+
+            $outDir = [System.IO.Path]::GetDirectoryName($dstPath)
+            $outName = [System.IO.Path]::GetFileName($dstPath)
+            $folder = & $awaitOp ([Windows.Storage.StorageFolder]::GetFolderFromPathAsync($outDir)) ([Windows.Storage.StorageFolder])
+            $outFile = & $awaitOp ($folder.CreateFileAsync($outName, [Windows.Storage.CreationCollisionOption]::ReplaceExisting)) ([Windows.Storage.StorageFile])
+            $outStream = & $awaitOp ($outFile.OpenAsync([Windows.Storage.FileAccessMode]::ReadWrite)) ([Windows.Storage.Streams.IRandomAccessStream])
+            try {
+                $encoder = & $awaitOp ([Windows.Graphics.Imaging.BitmapEncoder]::CreateAsync($encoderId, $outStream)) ([Windows.Graphics.Imaging.BitmapEncoder])
+                $encoder.SetSoftwareBitmap($softBmp)
+                $flushTask = $asTaskAction.Invoke($null, @($encoder.FlushAsync()))
+                $flushTask.Wait()
+            } finally {
+                $outStream.Dispose()
+            }
+        } finally {
+            $softBmp.Dispose()
+        }
+    } finally {
+        $inStream.Dispose()
+    }
+    $inFile = $null; $folder = $null; $outFile = $null; $decoder = $null; $encoder = $null
+    [System.GC]::Collect()
+    [System.GC]::WaitForPendingFinalizers()
+    return $true
+}
+
 $ffmpegPath = Find-Tool "ffmpeg.exe"
 $magickPath = Find-Tool "magick.exe"
 
@@ -471,15 +533,60 @@ $btnApply.Add_Click({
                 }
             }
             # 2) Imagen -> PDF nativo (0 dependencias)
-            elseif ($targetExt -eq ".pdf" -and $srcExt -in @(".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".tif", ".webp", ".avif")) {
-                if (Convert-ImageToPdfNative $src $dst $ffmpegPath) {
+            elseif ($targetExt -eq ".pdf" -and $srcExt -in @(".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".tif", ".webp", ".avif", ".heic", ".heif")) {
+                $pdfSrc = $src
+                $tempHeicJpg = $null
+                if ($srcExt -in @(".heic", ".heif")) {
+                    $tempHeicJpg = [System.IO.Path]::ChangeExtension([System.IO.Path]::GetTempFileName(), ".jpg")
+                    try {
+                        $null = Convert-HeicNative $src $tempHeicJpg ".jpg"
+                        $pdfSrc = $tempHeicJpg
+                    } catch {
+                        if ($magickPath) {
+                            $p = Start-Process -FilePath $magickPath -ArgumentList @($src, $tempHeicJpg) -Wait -PassThru -WindowStyle Hidden
+                            if ($p.ExitCode -eq 0) { $pdfSrc = $tempHeicJpg }
+                        }
+                    }
+                }
+                try {
+                    if (Convert-ImageToPdfNative $pdfSrc $dst $ffmpegPath) {
+                        if (-not $chkKeepOriginal.Checked) { Remove-Item -LiteralPath $src -Force }
+                        $okCount++
+                        $handled = $true
+                    }
+                } finally {
+                    if ($tempHeicJpg -and (Test-Path -LiteralPath $tempHeicJpg)) { Remove-Item -LiteralPath $tempHeicJpg -Force -ErrorAction SilentlyContinue }
+                }
+            }
+            # 3) HEIC/HEIF -> Imagen usando WinRT nativo de Windows 10/11 (o ImageMagick si está disponible)
+            elseif ($srcExt -in @(".heic", ".heif") -and $targetExt -in @(".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff")) {
+                $heicOk = $false
+                try {
+                    $heicOk = Convert-HeicNative $src $dst $targetExt
+                } catch {
+                    $heicOk = $false
+                }
+                if (-not $heicOk -and $magickPath) {
+                    $psi = New-Object System.Diagnostics.ProcessStartInfo
+                    $psi.FileName = $magickPath
+                    $psi.Arguments = ('"{0}" "{1}"' -f $src, $dst)
+                    $psi.UseShellExecute = $false
+                    $psi.CreateNoWindow = $true
+                    $proc = [System.Diagnostics.Process]::Start($psi)
+                    $proc.WaitForExit()
+                    if ($proc.ExitCode -eq 0 -and (Test-Path -LiteralPath $dst)) { $heicOk = $true }
+                }
+                if ($heicOk) {
                     if (-not $chkKeepOriginal.Checked) { Remove-Item -LiteralPath $src -Force }
                     $okCount++
                     $handled = $true
+                } else {
+                    $errors.Add(("{0}: Para convertir .heic en este Windows instala gratis 'Extensiones de imagen HEIF' desde Microsoft Store (o coloca magick.exe en bin\)." -f [System.IO.Path]::GetFileName($src)))
+                    $handled = $true
                 }
             }
-            # 3) Imágenes avanzadas con ImageMagick si está disponible (.heic, .psd, .svg, RAW)
-            elseif ($magickPath -and ($srcExt -in @(".heic", ".heif", ".psd", ".svg", ".cr2", ".nef", ".arw", ".dng", ".raw"))) {
+            # 4) Imágenes avanzadas con ImageMagick si está disponible (.psd, .svg, RAW)
+            elseif ($magickPath -and ($srcExt -in @(".psd", ".svg", ".cr2", ".nef", ".arw", ".dng", ".raw"))) {
                 $psi = New-Object System.Diagnostics.ProcessStartInfo
                 $psi.FileName = $magickPath
                 $psi.Arguments = ('"{0}" "{1}"' -f $src, $dst)
