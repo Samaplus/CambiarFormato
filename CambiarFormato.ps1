@@ -91,34 +91,28 @@ function Detect-RealFormat([string]$filePath) {
 
     $ascii = if ($readCount -gt 0) { [System.Text.Encoding]::ASCII.GetString($bytes, 0, $readCount) } else { "" }
 
-    # PDF (%PDF-)
     if ($ascii.StartsWith("%PDF-")) {
         return @{ Kind = "pdf"; Label = "Documento PDF"; RecommendedExt = ".png"; RecommendedMode = "convert" }
     }
-    # JPEG (FF D8 FF)
     if ($readCount -ge 3 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xD8 -and $bytes[2] -eq 0xFF) {
-        $recExt = if ($ext -in @(".jpg", ".jpeg")) { ".pdf" } else { ".jpg" }
-        $recMode = if ($ext -in @(".jpg", ".jpeg")) { "convert" } else { "rename" }
+        $recExt = if ($ext -in @(".jpg", ".jpeg", ".jpe")) { ".pdf" } else { ".jpg" }
+        $recMode = if ($ext -in @(".jpg", ".jpeg", ".jpe")) { "convert" } else { "rename" }
         return @{ Kind = "image"; Label = "Imagen JPEG"; RecommendedExt = $recExt; RecommendedMode = $recMode }
     }
-    # PNG (89 50 4E 47)
     if ($readCount -ge 4 -and $bytes[0] -eq 0x89 -and $bytes[1] -eq 0x50 -and $bytes[2] -eq 0x4E -and $bytes[3] -eq 0x47) {
         $recExt = if ($ext -eq ".png") { ".pdf" } else { ".png" }
         $recMode = if ($ext -eq ".png") { "convert" } else { "rename" }
         return @{ Kind = "image"; Label = "Imagen PNG"; RecommendedExt = $recExt; RecommendedMode = $recMode }
     }
-    # GIF (GIF87a / GIF89a)
     if ($ascii.StartsWith("GIF8")) {
         return @{ Kind = "image"; Label = "Imagen GIF"; RecommendedExt = ".mp4"; RecommendedMode = "convert" }
     }
-    # RIFF (WEBP, WAV, AVI)
     if ($readCount -ge 12 -and $ascii.StartsWith("RIFF")) {
         $sub = [System.Text.Encoding]::ASCII.GetString($bytes, 8, 4)
         if ($sub -eq "WEBP") { return @{ Kind = "image"; Label = "Imagen WebP"; RecommendedExt = ".png"; RecommendedMode = "convert" } }
         if ($sub -eq "WAVE") { return @{ Kind = "audio"; Label = "Audio WAV"; RecommendedExt = ".mp3"; RecommendedMode = "convert" } }
         if ($sub -eq "AVI ") { return @{ Kind = "video"; Label = "Video AVI"; RecommendedExt = ".mp4"; RecommendedMode = "convert" } }
     }
-    # ftyp (MP4, MOV, HEIC, M4A)
     if ($readCount -ge 12 -and [System.Text.Encoding]::ASCII.GetString($bytes, 4, 4) -eq "ftyp") {
         $brand = [System.Text.Encoding]::ASCII.GetString($bytes, 8, 4)
         if ($brand -in @("heic", "heix", "mif1", "msf1")) {
@@ -135,18 +129,15 @@ function Detect-RealFormat([string]$filePath) {
         $recExt = if ($ext -eq ".mov") { ".mp4" } else { ".mp3" }
         return @{ Kind = "video"; Label = "Video MP4/MOV"; RecommendedExt = $recExt; RecommendedMode = "convert" }
     }
-    # MKV / WebM (1A 45 DF A3)
     if ($readCount -ge 4 -and $bytes[0] -eq 0x1A -and $bytes[1] -eq 0x45 -and $bytes[2] -eq 0xDF -and $bytes[3] -eq 0xA3) {
         return @{ Kind = "video"; Label = "Video WebM/MKV"; RecommendedExt = ".mp4"; RecommendedMode = "convert" }
     }
-    # Audio MP3 / FLAC / OGG
     if ($ascii.StartsWith("ID3") -or ($readCount -ge 2 -and $bytes[0] -eq 0xFF -and ($bytes[1] -band 0xE0) -eq 0xE0)) {
         return @{ Kind = "audio"; Label = "Audio MP3"; RecommendedExt = ".wav"; RecommendedMode = "convert" }
     }
     if ($ascii.StartsWith("fLaC") -or $ascii.StartsWith("OggS")) {
         return @{ Kind = "audio"; Label = "Audio OGG/FLAC"; RecommendedExt = ".mp3"; RecommendedMode = "convert" }
     }
-    # Office / ZIP (PK 03 04)
     if ($ext -in @(".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt")) {
         return @{ Kind = "office"; Label = "Documento Office"; RecommendedExt = ".pdf"; RecommendedMode = "convert" }
     }
@@ -155,86 +146,117 @@ function Detect-RealFormat([string]$filePath) {
     return @{ Kind = "other"; Label = ("Archivo ({0})" -f $extLabel); RecommendedExt = ".mp4"; RecommendedMode = "rename" }
 }
 
-function Convert-ImageToPdfNative([string]$srcImage, [string]$dstPdf, [string]$ffmpegPath) {
-    $tempJpg = $null
-    try {
-        $ext = [System.IO.Path]::GetExtension($srcImage).ToLowerInvariant()
-        $jpgBytes = $null
-        $w = 0; $h = 0
+function Apply-DrawingRotation($img, [string]$rotateMode) {
+    switch ($rotateMode) {
+        "90d"  { $img.RotateFlip([System.Drawing.RotateFlipType]::Rotate90FlipNone) }
+        "90i"  { $img.RotateFlip([System.Drawing.RotateFlipType]::Rotate270FlipNone) }
+        "180"  { $img.RotateFlip([System.Drawing.RotateFlipType]::Rotate180FlipNone) }
+        "fliph"{ $img.RotateFlip([System.Drawing.RotateFlipType]::RotateNoneFlipX) }
+        "flipv"{ $img.RotateFlip([System.Drawing.RotateFlipType]::RotateNoneFlipY) }
+    }
+}
 
-        if ($ext -in @(".jpg", ".jpeg")) {
-            $img = [System.Drawing.Image]::FromFile($srcImage)
-            try { $w = $img.Width; $h = $img.Height } finally { $img.Dispose() }
-            $jpgBytes = [System.IO.File]::ReadAllBytes($srcImage)
-        } else {
-            $loadPath = $srcImage
-            if ($ext -in @(".webp", ".avif") -and $ffmpegPath) {
-                $tempJpg = [System.IO.Path]::ChangeExtension([System.IO.Path]::GetTempFileName(), ".jpg")
-                $p = Start-Process -FilePath $ffmpegPath -ArgumentList @("-y", "-i", $srcImage, $tempJpg) -Wait -PassThru -WindowStyle Hidden
-                if ($p.ExitCode -eq 0 -and (Test-Path -LiteralPath $tempJpg)) { $loadPath = $tempJpg }
-            }
-            $img = [System.Drawing.Image]::FromFile($loadPath)
-            try {
-                $w = $img.Width; $h = $img.Height
-                # Dibujar sobre fondo blanco para que PNGs transparentes no salgan con fondo negro en JPEG/PDF
-                $flat = New-Object System.Drawing.Bitmap($w, $h, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
-                try {
-                    $g = [System.Drawing.Graphics]::FromImage($flat)
-                    try {
-                        $g.Clear([System.Drawing.Color]::White)
-                        $g.DrawImage($img, 0, 0, $w, $h)
-                    } finally { $g.Dispose() }
-                    $ms = New-Object System.IO.MemoryStream
-                    try {
-                        $flat.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-                        $jpgBytes = $ms.ToArray()
-                    } finally { $ms.Dispose() }
-                } finally { $flat.Dispose() }
-            } finally { $img.Dispose() }
+function Get-JpegBytesFromImage([string]$srcImage, [string]$ffmpegPath, [string]$rotateMode, [bool]$compress) {
+    $ext = [System.IO.Path]::GetExtension($srcImage).ToLowerInvariant()
+    $tempConv = $null
+    try {
+        $loadPath = $srcImage
+        if ($ext -in @(".webp", ".avif") -and $ffmpegPath) {
+            $tempConv = [System.IO.Path]::ChangeExtension([System.IO.Path]::GetTempFileName(), ".png")
+            $p = Start-Process -FilePath $ffmpegPath -ArgumentList @("-y", "-i", $srcImage, $tempConv) -Wait -PassThru -WindowStyle Hidden
+            if ($p.ExitCode -eq 0 -and (Test-Path -LiteralPath $tempConv)) { $loadPath = $tempConv }
+        } elseif ($ext -in @(".heic", ".heif")) {
+            $tempConv = [System.IO.Path]::ChangeExtension([System.IO.Path]::GetTempFileName(), ".jpg")
+            $null = Convert-HeicNative $srcImage $tempConv ".jpg"
+            $loadPath = $tempConv
         }
 
-        # Construir PDF 1.4 válido envolviendo el flujo JPEG (0 dependencias externas)
-        $enc = [System.Text.Encoding]::ASCII
-        $out = New-Object System.IO.MemoryStream
-        $offsets = New-Object System.Collections.Generic.List[long]
+        $img = [System.Drawing.Image]::FromFile($loadPath)
+        try {
+            Apply-DrawingRotation $img $rotateMode
+            $w = $img.Width; $h = $img.Height
+            $flat = New-Object System.Drawing.Bitmap($w, $h, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+            try {
+                $g = [System.Drawing.Graphics]::FromImage($flat)
+                try {
+                    $g.Clear([System.Drawing.Color]::White)
+                    $g.DrawImage($img, 0, 0, $w, $h)
+                } finally { $g.Dispose() }
+                $ms = New-Object System.IO.MemoryStream
+                try {
+                    if ($compress) {
+                        $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" } | Select-Object -First 1
+                        $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
+                        $encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]72)
+                        $flat.Save($ms, $jpegCodec, $encParams)
+                    } else {
+                        $flat.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+                    }
+                    return @{ Bytes = $ms.ToArray(); Width = $w; Height = $h }
+                } finally { $ms.Dispose() }
+            } finally { $flat.Dispose() }
+        } finally { $img.Dispose() }
+    } finally {
+        if ($tempConv -and (Test-Path -LiteralPath $tempConv)) { Remove-Item -LiteralPath $tempConv -Force -ErrorAction SilentlyContinue }
+    }
+}
 
-        $writeStr = { param($s) $b = $enc.GetBytes($s); $out.Write($b, 0, $b.Length) }
-        & $writeStr "%PDF-1.4`n"
+function Convert-ImagesToPdfNative([string[]]$srcImages, [string]$dstPdf, [string]$ffmpegPath, [string]$rotateMode, [bool]$compress) {
+    $enc = [System.Text.Encoding]::ASCII
+    $out = New-Object System.IO.MemoryStream
+    $offsets = New-Object System.Collections.Generic.List[long]
+    $writeStr = { param($s) $b = $enc.GetBytes($s); $out.Write($b, 0, $b.Length) }
+
+    $pagesData = New-Object System.Collections.Generic.List[hashtable]
+    foreach ($imgPath in $srcImages) {
+        $pagesData.Add((Get-JpegBytesFromImage $imgPath $ffmpegPath $rotateMode $compress))
+    }
+
+    $count = $pagesData.Count
+    & $writeStr "%PDF-1.4`n"
+
+    # Obj 1: Catalog, Obj 2: Pages
+    $offsets.Add($out.Position)
+    & $writeStr "1 0 obj`n<< /Type /Catalog /Pages 2 0 R >>`nendobj`n"
+
+    $kidsRefs = (0..($count - 1) | ForEach-Object { "{0} 0 R" -f (3 + ($_ * 3)) }) -join " "
+    $offsets.Add($out.Position)
+    & $writeStr ("2 0 obj`n<< /Type /Pages /Kids [{0}] /Count {1} >>`nendobj`n" -f $kidsRefs, $count)
+
+    for ($i = 0; $i -lt $count; $i++) {
+        $pd = $pagesData[$i]
+        $pageObjId = 3 + ($i * 3)
+        $imgObjId = $pageObjId + 1
+        $contentObjId = $pageObjId + 2
+        $w = $pd.Width; $h = $pd.Height
 
         $offsets.Add($out.Position)
-        & $writeStr "1 0 obj`n<< /Type /Catalog /Pages 2 0 R >>`nendobj`n"
+        & $writeStr ("{0} 0 obj`n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {1} {2}] /Resources << /XObject << /Im0 {3} 0 R >> >> /Contents {4} 0 R >>`nendobj`n" -f $pageObjId, $w, $h, $imgObjId, $contentObjId)
 
         $offsets.Add($out.Position)
-        & $writeStr "2 0 obj`n<< /Type /Pages /Kids [3 0 R] /Count 1 >>`nendobj`n"
-
-        $offsets.Add($out.Position)
-        & $writeStr ("3 0 obj`n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {0} {1}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`nendobj`n" -f $w, $h)
-
-        $offsets.Add($out.Position)
-        & $writeStr ("4 0 obj`n<< /Type /XObject /Subtype /Image /Width {0} /Height {1} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {2} >>`nstream`n" -f $w, $h, $jpgBytes.Length)
-        $out.Write($jpgBytes, 0, $jpgBytes.Length)
+        & $writeStr ("{0} 0 obj`n<< /Type /XObject /Subtype /Image /Width {1} /Height {2} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {3} >>`nstream`n" -f $imgObjId, $w, $h, $pd.Bytes.Length)
+        $out.Write($pd.Bytes, 0, $pd.Bytes.Length)
         & $writeStr "`nendstream`nendobj`n"
 
         $contentStream = ("q {0} 0 0 {1} 0 0 cm /Im0 Do Q" -f $w, $h)
         $offsets.Add($out.Position)
-        & $writeStr ("5 0 obj`n<< /Length {0} >>`nstream`n{1}`nendstream`nendobj`n" -f $contentStream.Length, $contentStream)
-
-        $xrefPos = $out.Position
-        & $writeStr "xref`n0 6`n0000000000 65535 f `n"
-        foreach ($off in $offsets) {
-            & $writeStr ("{0:D10} 00000 n `n" -f $off)
-        }
-        & $writeStr ("trailer`n<< /Size 6 /Root 1 0 R >>`nstartxref`n{0}`n%%EOF" -f $xrefPos)
-
-        [System.IO.File]::WriteAllBytes($dstPdf, $out.ToArray())
-        $out.Dispose()
-        return $true
-    } finally {
-        if ($tempJpg -and (Test-Path -LiteralPath $tempJpg)) { Remove-Item -LiteralPath $tempJpg -Force -ErrorAction SilentlyContinue }
+        & $writeStr ("{0} 0 obj`n<< /Length {1} >>`nstream`n{2}`nendstream`nendobj`n" -f $contentObjId, $contentStream.Length, $contentStream)
     }
+
+    $totalObjs = 1 + $offsets.Count
+    $xrefPos = $out.Position
+    & $writeStr ("xref`n0 {0}`n0000000000 65535 f `n" -f $totalObjs)
+    foreach ($off in $offsets) {
+        & $writeStr ("{0:D10} 00000 n `n" -f $off)
+    }
+    & $writeStr ("trailer`n<< /Size {0} /Root 1 0 R >>`nstartxref`n{1}`n%%EOF" -f $totalObjs, $xrefPos)
+
+    [System.IO.File]::WriteAllBytes($dstPdf, $out.ToArray())
+    $out.Dispose()
+    return $true
 }
 
-function Convert-PdfToImagesNative([string]$srcPdf, [string]$dir, [string]$base, [string]$targetExt) {
+function Convert-PdfToImagesNative([string]$srcPdf, [string]$dir, [string]$base, [string]$targetExt, [string]$rotateMode) {
     Add-Type -AssemblyName System.Runtime.WindowsRuntime
     $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
     $null = [Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType = WindowsRuntime]
@@ -257,7 +279,7 @@ function Convert-PdfToImagesNative([string]$srcPdf, [string]$dir, [string]$base,
     $storageFile = & $awaitOp ([Windows.Storage.StorageFile]::GetFileFromPathAsync($srcPdf)) ([Windows.Storage.StorageFile])
     $pdfDoc = & $awaitOp ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($storageFile)) ([Windows.Data.Pdf.PdfDocument])
 
-    $imgFormat = if ($targetExt -in @(".jpg", ".jpeg")) { [System.Drawing.Imaging.ImageFormat]::Jpeg } else { [System.Drawing.Imaging.ImageFormat]::Png }
+    $imgFormat = if ($targetExt -in @(".jpg", ".jpeg", ".jpe")) { [System.Drawing.Imaging.ImageFormat]::Jpeg } else { [System.Drawing.Imaging.ImageFormat]::Png }
     $pageCount = $pdfDoc.PageCount
 
     for ($i = 0; $i -lt $pageCount; $i++) {
@@ -271,6 +293,7 @@ function Convert-PdfToImagesNative([string]$srcPdf, [string]$dir, [string]$base,
             $netStream = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($ras.GetInputStreamAt(0))
             $bmp = [System.Drawing.Image]::FromStream($netStream)
             try {
+                Apply-DrawingRotation $bmp $rotateMode
                 $pageBase = if ($pageCount -eq 1) { $base } else { "{0}_pag{1}" -f $base, ($i + 1) }
                 $dst = Get-UniqueTargetPath $dir $pageBase $targetExt $srcPdf
                 $bmp.Save($dst, $imgFormat)
@@ -354,15 +377,13 @@ function Convert-HeicNative([string]$srcHeic, [string]$dstPath, [string]$targetE
 
 $ffmpegPath = Find-Tool "ffmpeg.exe"
 $magickPath = Find-Tool "magick.exe"
-
-# Analizar el primer archivo (o mayoría) para detectar formato y recomendar sin bloquear
 $firstInfo = Detect-RealFormat $inputPaths[0]
 
 # Construir ventana principal
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "Cambiar Formato de Archivos"
-$form.Size = New-Object System.Drawing.Size(660, 505)
-$form.MinimumSize = New-Object System.Drawing.Size(560, 440)
+$form.Size = New-Object System.Drawing.Size(680, 585)
+$form.MinimumSize = New-Object System.Drawing.Size(580, 500)
 $form.StartPosition = "CenterScreen"
 $form.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
 $form.BackColor = [System.Drawing.Color]::FromArgb(248, 249, 250)
@@ -392,21 +413,28 @@ $cmbFormat = New-Object System.Windows.Forms.ComboBox
 $cmbFormat.Location = New-Object System.Drawing.Point(125, 67)
 $cmbFormat.Size = New-Object System.Drawing.Size(140, 26)
 $cmbFormat.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDown
-[void]$cmbFormat.Items.AddRange(@(".mp4", ".mov", ".webm", ".m4v", ".mkv", ".avi", ".gif", ".mp3", ".m4a", ".wav", ".ogg", ".opus", ".aac", ".flac", ".jpg", ".png", ".webp", ".heic", ".avif", ".pdf", ".srt", ".txt"))
+[void]$cmbFormat.Items.AddRange(@(".mp4", ".mov", ".webm", ".m4v", ".mkv", ".avi", ".ts", ".gif", ".mp3", ".m4a", ".wav", ".ogg", ".opus", ".aac", ".flac", ".jpg", ".jpeg", ".jpe", ".png", ".webp", ".heic", ".avif", ".tiff", ".bmp", ".ico", ".svg", ".pdf", ".srt", ".vtt", ".txt", ".csv", ".json", ".zip"))
 $cmbFormat.Text = $firstInfo.RecommendedExt
 $form.Controls.Add($cmbFormat)
 
-$lblHint = New-Object System.Windows.Forms.Label
-$lblHint.Text = "(Puedes elegir otro o escribir el que quieras)"
-$lblHint.ForeColor = [System.Drawing.Color]::FromArgb(100, 100, 100)
-$lblHint.Location = New-Object System.Drawing.Point(275, 71)
-$lblHint.AutoSize = $true
-$form.Controls.Add($lblHint)
+$lblRotate = New-Object System.Windows.Forms.Label
+$lblRotate.Text = "Rotar / Voltear:"
+$lblRotate.Location = New-Object System.Drawing.Point(285, 70)
+$lblRotate.AutoSize = $true
+$form.Controls.Add($lblRotate)
+
+$cmbRotate = New-Object System.Windows.Forms.ComboBox
+$cmbRotate.Location = New-Object System.Drawing.Point(390, 67)
+$cmbRotate.Size = New-Object System.Drawing.Size(220, 26)
+$cmbRotate.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+[void]$cmbRotate.Items.AddRange(@("Sin rotación", "Rotar 90° derecha", "Rotar 90° izquierda", "Rotar 180°", "Voltear horizontal (espejo)", "Voltear vertical"))
+$cmbRotate.SelectedIndex = 0
+$form.Controls.Add($cmbRotate)
 
 $grpMode = New-Object System.Windows.Forms.GroupBox
 $grpMode.Text = "Modo (preseleccionado según el archivo, puedes cambiarlo libremente)"
 $grpMode.Location = New-Object System.Drawing.Point(16, 104)
-$grpMode.Size = New-Object System.Drawing.Size(612, 78)
+$grpMode.Size = New-Object System.Drawing.Size(632, 78)
 $grpMode.Anchor = [System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right
 $form.Controls.Add($grpMode)
 
@@ -417,32 +445,49 @@ $rbRename.AutoSize = $true
 $grpMode.Controls.Add($rbRename)
 
 $rbConvert = New-Object System.Windows.Forms.RadioButton
-$rbConvert.Text = "Convertir formato real (Video/Audio con FFmpeg, Imágenes ↔ PDF nativo)"
+$rbConvert.Text = "Convertir formato real (Video/Audio/Miniatura con FFmpeg, Imágenes ↔ PDF / HEIC nativo)"
 $rbConvert.Location = New-Object System.Drawing.Point(12, 48)
 $rbConvert.AutoSize = $true
 $grpMode.Controls.Add($rbConvert)
 
-if ($firstInfo.RecommendedMode -eq "rename") {
-    $rbRename.Checked = $true
-} else {
-    $rbConvert.Checked = $true
-}
+if ($firstInfo.RecommendedMode -eq "rename") { $rbRename.Checked = $true } else { $rbConvert.Checked = $true }
 
 $chkKeepOriginal = New-Object System.Windows.Forms.CheckBox
-$chkKeepOriginal.Text = "Conservar archivo original (crear una copia con el nuevo formato)"
+$chkKeepOriginal.Text = "Conservar archivo original"
 $chkKeepOriginal.Location = New-Object System.Drawing.Point(16, 192)
 $chkKeepOriginal.AutoSize = $true
 $form.Controls.Add($chkKeepOriginal)
 
+$chkCompress = New-Object System.Windows.Forms.CheckBox
+$chkCompress.Text = "Comprimir (ideal para WhatsApp / Web)"
+$chkCompress.Location = New-Object System.Drawing.Point(210, 192)
+$chkCompress.AutoSize = $true
+$form.Controls.Add($chkCompress)
+
+$chkMergePdf = New-Object System.Windows.Forms.CheckBox
+$chkMergePdf.Text = "Unir imágenes en 1 solo PDF"
+$chkMergePdf.Location = New-Object System.Drawing.Point(475, 192)
+$chkMergePdf.AutoSize = $true
+$chkMergePdf.Checked = ($inputPaths.Count -gt 1 -and $firstInfo.Kind -eq "image" -and $firstInfo.RecommendedExt -eq ".pdf")
+$form.Controls.Add($chkMergePdf)
+
+# Si elige rotar o comprimir, activar modo conversión automáticamente para que tenga efecto
+$cmbRotate.Add_SelectedIndexChanged({
+    if ($cmbRotate.SelectedIndex -gt 0) { $rbConvert.Checked = $true }
+})
+$chkCompress.Add_CheckedChanged({
+    if ($chkCompress.Checked) { $rbConvert.Checked = $true }
+})
+
 $lvPreview = New-Object System.Windows.Forms.ListView
 $lvPreview.Location = New-Object System.Drawing.Point(16, 224)
-$lvPreview.Size = New-Object System.Drawing.Size(612, 180)
+$lvPreview.Size = New-Object System.Drawing.Size(632, 255)
 $lvPreview.View = [System.Windows.Forms.View]::Details
 $lvPreview.FullRowSelect = $true
 $lvPreview.GridLines = $true
 $lvPreview.Anchor = [System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right
-[void]$lvPreview.Columns.Add("Archivo actual", 295)
-[void]$lvPreview.Columns.Add("Resultado", 295)
+[void]$lvPreview.Columns.Add("Archivo actual", 305)
+[void]$lvPreview.Columns.Add("Resultado", 305)
 $form.Controls.Add($lvPreview)
 
 function Update-Preview {
@@ -468,7 +513,7 @@ Update-Preview
 $btnCancel = New-Object System.Windows.Forms.Button
 $btnCancel.Text = "Cancelar"
 $btnCancel.Size = New-Object System.Drawing.Size(100, 32)
-$btnCancel.Location = New-Object System.Drawing.Point(418, 418)
+$btnCancel.Location = New-Object System.Drawing.Point(438, 496)
 $btnCancel.Anchor = [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Right
 $btnCancel.Add_Click({ $form.Close() })
 $form.Controls.Add($btnCancel)
@@ -476,7 +521,7 @@ $form.Controls.Add($btnCancel)
 $btnApply = New-Object System.Windows.Forms.Button
 $btnApply.Text = ("Aplicar ({0})" -f $inputPaths.Count)
 $btnApply.Size = New-Object System.Drawing.Size(110, 32)
-$btnApply.Location = New-Object System.Drawing.Point(526, 418)
+$btnApply.Location = New-Object System.Drawing.Point(546, 496)
 $btnApply.BackColor = [System.Drawing.Color]::FromArgb(0, 120, 212)
 $btnApply.ForeColor = [System.Drawing.Color]::White
 $btnApply.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
@@ -492,12 +537,44 @@ $btnApply.Add_Click({
         return
     }
 
+    $rotateCode = switch ($cmbRotate.SelectedIndex) {
+        1 { "90d" }
+        2 { "90i" }
+        3 { "180" }
+        4 { "fliph" }
+        5 { "flipv" }
+        default { "none" }
+    }
+    $compress = $chkCompress.Checked
+
     $btnApply.Enabled = $false
     $btnCancel.Enabled = $false
     $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
 
     $okCount = 0
     $errors = New-Object System.Collections.Generic.List[string]
+    $imgExts = @(".jpg", ".jpeg", ".jpe", ".png", ".bmp", ".gif", ".tiff", ".tif", ".webp", ".avif", ".heic", ".heif")
+    $videoExts = @(".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".ts", ".flv", ".wmv", ".3gp")
+
+    # Caso especial: Unir múltiples imágenes en 1 solo PDF
+    if ($rbConvert.Checked -and $targetExt -eq ".pdf" -and $chkMergePdf.Checked -and $inputPaths.Count -gt 1) {
+        $imagesToMerge = $inputPaths | Where-Object { ([System.IO.Path]::GetExtension($_).ToLowerInvariant()) -in $imgExts }
+        if ($imagesToMerge.Count -gt 0) {
+            try {
+                $firstDir = [System.IO.Path]::GetDirectoryName($imagesToMerge[0])
+                $dstMerged = Get-UniqueTargetPath $firstDir "Imagenes_Unidas" ".pdf" $imagesToMerge[0]
+                if (Convert-ImagesToPdfNative $imagesToMerge $dstMerged $ffmpegPath $rotateCode $compress) {
+                    if (-not $chkKeepOriginal.Checked) {
+                        foreach ($im in $imagesToMerge) { Remove-Item -LiteralPath $im -Force }
+                    }
+                    $okCount += $imagesToMerge.Count
+                }
+            } catch {
+                $errors.Add(("Unir PDF: {0}" -f $_.Exception.Message))
+            }
+            $inputPaths = $inputPaths | Where-Object { $_ -notin $imagesToMerge }
+        }
+    }
 
     foreach ($src in $inputPaths) {
         try {
@@ -507,9 +584,8 @@ $btnApply.Add_Click({
             $srcExt = [System.IO.Path]::GetExtension($src).ToLowerInvariant()
             $dst = Get-UniqueTargetPath $dir $base $targetExt $src
 
-            if ($src -eq $dst) { $okCount++; continue }
-
             if ($rbRename.Checked) {
+                if ($src -eq $dst) { $okCount++; continue }
                 if ($chkKeepOriginal.Checked) {
                     [System.IO.File]::Copy($src, $dst, $false)
                 } else {
@@ -519,12 +595,11 @@ $btnApply.Add_Click({
                 continue
             }
 
-            # Modo conversión real: enrutamiento automático sin bloqueos
             $handled = $false
 
-            # 1) PDF -> Imagen (.png / .jpg) nativo Windows 10/11
-            if ($srcExt -eq ".pdf" -and $targetExt -in @(".png", ".jpg", ".jpeg")) {
-                if (Convert-PdfToImagesNative $src $dir $base $targetExt) {
+            # 1) PDF -> Imagen (.png / .jpg / .jpe) nativo Windows 10/11
+            if ($srcExt -eq ".pdf" -and $targetExt -in @(".png", ".jpg", ".jpeg", ".jpe")) {
+                if (Convert-PdfToImagesNative $src $dir $base $targetExt $rotateCode) {
                     [System.GC]::Collect()
                     [System.GC]::WaitForPendingFinalizers()
                     if (-not $chkKeepOriginal.Checked) { Remove-Item -LiteralPath $src -Force }
@@ -532,40 +607,20 @@ $btnApply.Add_Click({
                     $handled = $true
                 }
             }
-            # 2) Imagen -> PDF nativo (0 dependencias)
-            elseif ($targetExt -eq ".pdf" -and $srcExt -in @(".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".tif", ".webp", ".avif", ".heic", ".heif")) {
-                $pdfSrc = $src
-                $tempHeicJpg = $null
-                if ($srcExt -in @(".heic", ".heif")) {
-                    $tempHeicJpg = [System.IO.Path]::ChangeExtension([System.IO.Path]::GetTempFileName(), ".jpg")
-                    try {
-                        $null = Convert-HeicNative $src $tempHeicJpg ".jpg"
-                        $pdfSrc = $tempHeicJpg
-                    } catch {
-                        if ($magickPath) {
-                            $p = Start-Process -FilePath $magickPath -ArgumentList @($src, $tempHeicJpg) -Wait -PassThru -WindowStyle Hidden
-                            if ($p.ExitCode -eq 0) { $pdfSrc = $tempHeicJpg }
-                        }
-                    }
-                }
-                try {
-                    if (Convert-ImageToPdfNative $pdfSrc $dst $ffmpegPath) {
-                        if (-not $chkKeepOriginal.Checked) { Remove-Item -LiteralPath $src -Force }
-                        $okCount++
-                        $handled = $true
-                    }
-                } finally {
-                    if ($tempHeicJpg -and (Test-Path -LiteralPath $tempHeicJpg)) { Remove-Item -LiteralPath $tempHeicJpg -Force -ErrorAction SilentlyContinue }
+            # 2) Imagen individual -> PDF nativo
+            elseif ($targetExt -eq ".pdf" -and $srcExt -in $imgExts) {
+                if (Convert-ImagesToPdfNative @($src) $dst $ffmpegPath $rotateCode $compress) {
+                    if (-not $chkKeepOriginal.Checked) { Remove-Item -LiteralPath $src -Force }
+                    $okCount++
+                    $handled = $true
                 }
             }
-            # 3) HEIC/HEIF -> Imagen usando WinRT nativo de Windows 10/11 (o ImageMagick si está disponible)
-            elseif ($srcExt -in @(".heic", ".heif") -and $targetExt -in @(".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff")) {
+            # 3) HEIC/HEIF -> Imagen usando WinRT nativo
+            elseif ($srcExt -in @(".heic", ".heif") -and $targetExt -in @(".jpg", ".jpeg", ".jpe", ".png", ".bmp", ".gif", ".tif", ".tiff")) {
                 $heicOk = $false
                 try {
                     $heicOk = Convert-HeicNative $src $dst $targetExt
-                } catch {
-                    $heicOk = $false
-                }
+                } catch { $heicOk = $false }
                 if (-not $heicOk -and $magickPath) {
                     $psi = New-Object System.Diagnostics.ProcessStartInfo
                     $psi.FileName = $magickPath
@@ -585,7 +640,7 @@ $btnApply.Add_Click({
                     $handled = $true
                 }
             }
-            # 4) Imágenes avanzadas con ImageMagick si está disponible (.psd, .svg, RAW)
+            # 4) Imágenes avanzadas con ImageMagick si está disponible
             elseif ($magickPath -and ($srcExt -in @(".psd", ".svg", ".cr2", ".nef", ".arw", ".dng", ".raw"))) {
                 $psi = New-Object System.Diagnostics.ProcessStartInfo
                 $psi.FileName = $magickPath
@@ -604,15 +659,46 @@ $btnApply.Add_Click({
                 }
             }
 
-            # 4) Video / Audio / Imágenes estándar con FFmpeg
+            # 5) FFmpeg (Video, Audio, Video->Miniatura, Rotar, Comprimir)
             if (-not $handled) {
                 if (-not $ffmpegPath) {
                     $errors.Add(("{0}: FFmpeg no encontrado en bin\ffmpeg.exe (ejecuta instalar.bat)." -f [System.IO.Path]::GetFileName($src)))
                     continue
                 }
+
+                $vfParts = New-Object System.Collections.Generic.List[string]
+                switch ($rotateCode) {
+                    "90d"   { $vfParts.Add("transpose=1") }
+                    "90i"   { $vfParts.Add("transpose=2") }
+                    "180"   { $vfParts.Add("transpose=2,transpose=2") }
+                    "fliph" { $vfParts.Add("hflip") }
+                    "flipv" { $vfParts.Add("vflip") }
+                }
+
+                $extraArgs = ""
+                $isVideoToStaticImg = ($srcExt -in $videoExts) -and ($targetExt -in @(".jpg", ".jpeg", ".jpe", ".png", ".webp", ".bmp", ".tif", ".tiff"))
+
+                if ($isVideoToStaticImg) {
+                    $extraArgs = "-frames:v 1"
+                    if ($targetExt -eq ".jpe") { $extraArgs += " -f image2 -c:v mjpeg" }
+                } elseif ($compress) {
+                    if ($targetExt -in $videoExts) {
+                        $vfParts.Add("scale='min(1280,iw)':-2")
+                        $extraArgs = "-c:v libx264 -crf 28 -preset veryfast -c:a aac -b:a 128k"
+                    } elseif ($targetExt -in @(".jpg", ".jpeg", ".jpe", ".webp")) {
+                        $extraArgs = "-q:v 6"
+                        if ($targetExt -eq ".jpe") { $extraArgs += " -f image2 -c:v mjpeg" }
+                    }
+                } elseif ($targetExt -eq ".jpe") {
+                    $extraArgs = "-f image2 -c:v mjpeg"
+                }
+
+                $vfArg = if ($vfParts.Count -gt 0) { ('-vf "{0}"' -f ($vfParts -join ",")) } else { "" }
+                $ffArgs = ('-y -i "{0}" {1} {2} "{3}"' -f $src, $vfArg, $extraArgs, $dst).Trim()
+
                 $psi = New-Object System.Diagnostics.ProcessStartInfo
                 $psi.FileName = $ffmpegPath
-                $psi.Arguments = ('-y -i "{0}" "{1}"' -f $src, $dst)
+                $psi.Arguments = $ffArgs
                 $psi.UseShellExecute = $false
                 $psi.CreateNoWindow = $true
                 $psi.RedirectStandardError = $true

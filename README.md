@@ -1,70 +1,50 @@
-# Cambiar Formato (Windows y macOS)
+# Cambiar Formato (Windows, macOS, Linux y Windows 7 Lite)
 
-Herramienta ligera de clic derecho para **Windows (10/11)** y **macOS** que permite **cambiar la extensión al instante** o **convertir el formato real** de uno o varios archivos a la vez.
-
----
-
-## ¿Qué problema resuelve?
-
-### En Windows
-Al descargar videos o audios desde ciertas plataformas web, nubes o apps (muy común con grabaciones de iPhone), los archivos suelen llegar con nombres cortados por fecha/hora como `Archivo (2026-11-26T18_02_07(14).991Z)` en lugar de `.mp4`.
-- **Por dentro** el video está intacto (generalmente es un contenedor QuickTime/MP4), pero como Windows toma todo lo que va después del último punto como extensión, no sabe cómo abrirlo.
-- Cambiar la extensión uno por uno con `F2` toma demasiado tiempo y Windows no permite cambiar extensiones en lote desde el clic derecho.
-
-### En macOS
-En Mac ocurre el problema inverso (y también con archivos descargados sin extensión):
-- **Formatos de Windows/Web que macOS no abre de fábrica:** QuickTime y la vista previa de Finder no abren videos `.webm`, `.mkv`, `.avi`, `.wmv` ni audios `.ogg` o `.opus` (muy comunes en descargas web y notas de voz).
-- **Entregas compatibles fuera de Apple:** muchas veces necesitas pasar fotos `.heic` a `.jpg` o videos `.mov` a `.mp4` para que clientes en Windows o plataformas web los abran sin errores.
-- **Un solo flujo en Finder:** sin abrir Terminal ni escribir comandos, desde **Clic derecho → Acciones rápidas → Cambiar formato** puedes tanto corregir extensiones rotas en lote (como `.991Z)` → `.mp4`) como convertir formatos reales con **FFmpeg**.
+Herramienta ligera de clic derecho para **Windows (10/11)**, **macOS**, **Linux** y **Windows 7 (Lite)** que detecta automáticamente el formato real del archivo y permite **cambiar la extensión al instante** o **convertir el formato real** en un par de clics.
 
 ---
 
-Con esta herramienta seleccionas todos los archivos, haces **clic derecho** y cambias su extensión en **1 segundo** o los conviertes de verdad con **FFmpeg** cuando el formato interno es distinto (por ejemplo `.webm` → `.mp4` o `.opus` → `.mp3`).
+## ¿Qué incluye?
+
+- **Detección inteligente automática:** lee la firma real del archivo (por ejemplo `.991Z)` que por dentro es QuickTime/MP4) y sugiere el formato y modo ideal sin bloquear tus opciones.
+- **Cambio de extensión instantáneo:** corrige cientos de archivos en 1 segundo sin recodificar ni perder calidad.
+- **Conversión real (FFmpeg + nativo):**
+  - Video y audio (`.mp4`, `.mov`, `.webm`, `.mkv`, `.avi`, `.ts`, `.gif`, `.mp3`, `.m4a`, `.wav`, `.ogg`, `.opus`, `.aac`, `.flac`, etc.).
+  - **Video → Miniatura / Imagen:** convierte `.mkv`, `.mp4`, `.mov` a `.jpe`, `.jpg`, `.jpeg`, `.png`, `.webp` extrayendo un fotograma.
+  - **Rotar / Voltear** (90° derecha/izquierda, 180°, espejo) y **Comprimir para WhatsApp / Web**.
+  - **Imágenes ↔ PDF y `.heic`:** une varias imágenes en **1 solo PDF**, extrae páginas de `.pdf` a `.png`/`.jpg` y convierte fotos `.heic` de iPhone.
+- **Actualización en 1 clic:** `actualizar.bat` (Windows), `mac/actualizar.sh` (macOS) y `linux/actualizar.sh` (Linux) actualizan los scripts desde GitHub sin volver a descargar FFmpeg.
 
 ---
 
-## ¿Cómo funciona por dentro?
+## Instalación rápida
 
-### En Windows
-1. **Menú `Enviar a` (`SendTo`):** El instalador crea un acceso directo en la carpeta `SendTo` de Windows. Al seleccionar 1 o 100 archivos y elegir *Enviar a → Cambiar formato*, Windows pasa **todas las rutas juntas** en una sola llamada (a diferencia del menú contextual clásico, que abriría una ventana por archivo).
-2. **`lanzar.vbs` (puente silencioso):** Evita que parpadee la consola negra de PowerShell y guarda la lista de rutas en un archivo temporal **UTF-8**. Esto evita errores con tildes, espacios, paréntesis `(14)` y el límite de caracteres de Windows.
-3. **`CambiarFormato.ps1` (interfaz y motor):** Dibujada con `.NET Windows Forms` (nativo en Windows, sin instalar Python). Muestra una **vista previa en tiempo real** (`Archivo actual` → `Resultado`) y ofrece:
-   - **Solo cambiar extensión (Instantáneo):** usa funciones nativas de archivo (`File.Move` / `File.Copy`) sin recodificar ni perder calidad.
-   - **Convertir formato real (FFmpeg):** ejecuta `bin\ffmpeg.exe` de forma oculta para recodificar video, audio o imagen.
-   - **Protección contra sobrescritura:** si ya existe un archivo con el nombre destino, agrega `_1`, `_2`, etc. automáticamente.
+### Windows 10 / 11
+1. Descarga el repositorio (**Code → Download ZIP**) y descomprímelo en una carpeta fija (ej. `C:\CambiarFormato`).
+2. Haz **doble clic en `instalar.bat`**.
+3. **Uso:** Selecciona archivos → **Clic derecho → Enviar a → Cambiar formato**.
+4. **Actualizar:** Doble clic en **`actualizar.bat`**.
 
-### En macOS
-1. **Acción Rápida de Finder (`.workflow`):** El instalador crea `Cambiar Formato.workflow` en `~/Library/Services/`, integrando la opción en **Clic derecho → Acciones rápidas** (o **Servicios**) de Finder.
-2. **`cambiar_formato.sh` (interfaz y motor):** Usa `zsh` y diálogos nativos de macOS (`osascript`) para elegir el formato destino, el modo (*Solo cambiar extensión* o *FFmpeg*) y si conservar el archivo original, aplicando la misma protección contra colisiones.
+### Windows 7 (Versión Lite — solo cambio de extensión)
+1. Descarga **`CambiarFormato-Win7Lite.zip`** desde **Releases** (o usa la carpeta `win7-lite/`).
+2. Haz **doble clic en `instalar-win7.bat`**.
+3. **Uso:** Selecciona archivos → **Clic derecho → Enviar a → Cambiar formato**.
 
----
+### macOS
+1. Descarga **`CambiarFormato-Mac.zip`** desde **Releases** y descomprímelo.
+2. Abre la carpeta `mac` → **clic derecho en `Instalar.command` → Abrir**.
+3. **Uso:** En **Finder**, selecciona archivos → **Clic derecho → Acciones rápidas** (o **Servicios**) **→ Cambiar formato**.
+4. **Actualizar:** Ejecuta `./mac/actualizar.sh` en Terminal.
 
-## Instalación paso a paso
-
-### En Windows (10 / 11)
-1. Descarga el repositorio (botón verde **Code → Download ZIP**) o clónalo:
-   ```powershell
-   git clone https://github.com/Samaplus/CambiarFormato.git
+### Linux (Ubuntu, Mint, Debian, Fedora, Arch)
+1. Descarga **`CambiarFormato-Linux.zip`** desde **Releases** (o usa la carpeta `linux/`).
+2. Ejecuta en Terminal:
+   ```bash
+   chmod +x linux/*.sh
+   ./linux/instalar.sh
    ```
-2. Descomprime la carpeta en una ubicación fija (por ejemplo `C:\CambiarFormato`).
-3. Haz **doble clic en `instalar.bat`**.
-   - Si `bin\ffmpeg.exe` no está presente, el instalador lo descarga automáticamente en `bin\`.
-   - Crea el acceso directo **Cambiar formato** en tu menú **Enviar a**.
-4. **Uso:** Selecciona tus archivos → **Clic derecho → Enviar a → Cambiar formato**.
-
-### En macOS
-1. Descarga **`CambiarFormato-Mac.zip`** desde la sección **Releases** (o descarga el repositorio completo).
-2. Haz **doble clic** en el `.zip` para descomprimirlo.
-3. Abre la carpeta `mac`, haz **clic derecho sobre `Instalar.command` → Abrir** *(si macOS muestra un aviso de seguridad la primera vez, vuelve a pulsar **Abrir**)*.
-4. **Uso:** En **Finder**, selecciona tus archivos → **Clic derecho → Acciones rápidas** (o **Servicios**) **→ Cambiar formato**.
-
-*(Opcional en macOS: si necesitas convertir formatos reales con FFmpeg y aún no lo tienes, ejecuta `brew install ffmpeg` en Terminal).*
-
----
-
-## Desinstalación
-- **Windows:** ejecuta `.\desinstalar.ps1` en PowerShell.
-- **macOS:** ejecuta `./mac/desinstalar.sh` en Terminal.
+3. **Uso:** Selecciona archivos en Nautilus/Nemo/Caja → **Clic derecho → Scripts → Cambiar formato**.
+4. **Actualizar:** `./linux/actualizar.sh`.
 
 ---
 
