@@ -1,4 +1,4 @@
-# Cambiar Formato (Windows, macOS, Linux y Windows 7 Lite)
+# Cambiar Formato (Windows 10/11, macOS, Linux y Windows 7 Lite)
 
 Herramienta ligera de clic derecho para **Windows (10/11)**, **macOS**, **Linux** y **Windows 7 (Lite)** que detecta automáticamente el formato real del archivo y permite **cambiar la extensión al instante** o **convertir el formato real** en un par de clics.
 
