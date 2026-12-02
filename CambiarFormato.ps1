@@ -95,8 +95,8 @@ function Detect-RealFormat([string]$filePath) {
         return @{ Kind = "pdf"; Label = "Documento PDF"; RecommendedExt = ".png"; RecommendedMode = "convert" }
     }
     if ($readCount -ge 3 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xD8 -and $bytes[2] -eq 0xFF) {
-        $recExt = if ($ext -in @(".jpg", ".jpeg", ".jpe")) { ".pdf" } else { ".jpg" }
-        $recMode = if ($ext -in @(".jpg", ".jpeg", ".jpe")) { "convert" } else { "rename" }
+        $recExt = if ($ext -in @(".jpg", ".jpeg", ".jpe", ".jfif")) { ".pdf" } else { ".jpg" }
+        $recMode = if ($ext -in @(".jpg", ".jpeg", ".jpe", ".jfif")) { "convert" } else { "rename" }
         return @{ Kind = "image"; Label = "Imagen JPEG"; RecommendedExt = $recExt; RecommendedMode = $recMode }
     }
     if ($readCount -ge 4 -and $bytes[0] -eq 0x89 -and $bytes[1] -eq 0x50 -and $bytes[2] -eq 0x4E -and $bytes[3] -eq 0x47) {
@@ -471,12 +471,22 @@ $chkMergePdf.AutoSize = $true
 $chkMergePdf.Checked = ($inputPaths.Count -gt 1 -and $firstInfo.Kind -eq "image" -and $firstInfo.RecommendedExt -eq ".pdf")
 $form.Controls.Add($chkMergePdf)
 
-# Si elige rotar o comprimir, activar modo conversión automáticamente para que tenga efecto
+# Si elige rotar, comprimir, unir PDF o destino .pdf desde imagen, activar modo conversión automáticamente
 $cmbRotate.Add_SelectedIndexChanged({
     if ($cmbRotate.SelectedIndex -gt 0) { $rbConvert.Checked = $true }
 })
 $chkCompress.Add_CheckedChanged({
     if ($chkCompress.Checked) { $rbConvert.Checked = $true }
+})
+$script:userToggledMerge = $false
+$chkMergePdf.Add_Click({ $script:userToggledMerge = $true })
+$chkMergePdf.Add_CheckedChanged({
+    if ($chkMergePdf.Checked) {
+        $rbConvert.Checked = $true
+        if ((Normalize-Extension $cmbFormat.Text) -ne ".pdf") {
+            $cmbFormat.Text = ".pdf"
+        }
+    }
 })
 
 $lvPreview = New-Object System.Windows.Forms.ListView
@@ -492,6 +502,12 @@ $form.Controls.Add($lvPreview)
 
 function Update-Preview {
     $targetExt = Normalize-Extension $cmbFormat.Text
+    if ($targetExt -eq ".pdf" -and $firstInfo.Kind -eq "image") {
+        $rbConvert.Checked = $true
+        if ($inputPaths.Count -gt 1 -and -not $script:userToggledMerge) {
+            $chkMergePdf.Checked = $true
+        }
+    }
     $lvPreview.BeginUpdate()
     $lvPreview.Items.Clear()
     foreach ($p in $inputPaths) {
@@ -553,11 +569,11 @@ $btnApply.Add_Click({
 
     $okCount = 0
     $errors = New-Object System.Collections.Generic.List[string]
-    $imgExts = @(".jpg", ".jpeg", ".jpe", ".png", ".bmp", ".gif", ".tiff", ".tif", ".webp", ".avif", ".heic", ".heif")
+    $imgExts = @(".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".bmp", ".gif", ".tiff", ".tif", ".webp", ".avif", ".heic", ".heif")
     $videoExts = @(".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".ts", ".flv", ".wmv", ".3gp")
 
-    # Caso especial: Unir múltiples imágenes en 1 solo PDF
-    if ($rbConvert.Checked -and $targetExt -eq ".pdf" -and $chkMergePdf.Checked -and $inputPaths.Count -gt 1) {
+    # Caso especial: Unir múltiples imágenes en 1 solo PDF (aunque el usuario haya dejado "Solo cambiar extensión" por descuido)
+    if ($targetExt -eq ".pdf" -and $chkMergePdf.Checked -and $inputPaths.Count -gt 1) {
         $imagesToMerge = $inputPaths | Where-Object { ([System.IO.Path]::GetExtension($_).ToLowerInvariant()) -in $imgExts }
         if ($imagesToMerge.Count -gt 0) {
             try {
@@ -584,7 +600,8 @@ $btnApply.Add_Click({
             $srcExt = [System.IO.Path]::GetExtension($src).ToLowerInvariant()
             $dst = Get-UniqueTargetPath $dir $base $targetExt $src
 
-            if ($rbRename.Checked) {
+            $mustConvertPdf = ($targetExt -eq ".pdf" -and $srcExt -in $imgExts)
+            if ($rbRename.Checked -and -not $mustConvertPdf) {
                 if ($src -eq $dst) { $okCount++; continue }
                 if ($chkKeepOriginal.Checked) {
                     [System.IO.File]::Copy($src, $dst, $false)
